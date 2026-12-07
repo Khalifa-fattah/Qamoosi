@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#0F4C5C</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:colorAccent">#0F4C5C</item>
+        <item name="android:windowBackground">@android:color/white</item>
+    </style>
+    <style name="PopupTheme" parent="android:Theme.Material.Light.Dialog.NoActionBar">
+        <item name="android:colorAccent">#0F4C5C</item>
+        <item name="android:windowMinWidthMajor">94%</item>
+        <item name="android:windowMinWidthMinor">94%</item>
+    </style>
+</resources>

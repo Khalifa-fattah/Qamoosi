@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; style-src 'self' file: 'unsafe-inline'; connect-src https://translate.googleapis.com https://api.dictionaryapi.dev https://generativelanguage.googleapis.com">
+<title>قاموسي</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1 id="title">قاموسي</h1><button type="button" id="back" hidden>رجوع</button></header>
+<main id="view"></main>
+<nav id="nav">
+  <button type="button" data-tab="words">الكلمات</button>
+  <button type="button" data-tab="review">المراجعة</button>
+  <button type="button" data-tab="tests">الاختبارات</button>
+  <button type="button" data-tab="settings">الإعدادات</button>
+</nav>
+<script src="browser-shim.js"></script>
+<script src="common.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
