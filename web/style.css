@@ -73,3 +73,9 @@ details.ex[open] summary::after{content:' ▴'}
 .item.folder{background:#fdf6e8;border-color:#f0d9ab}
 label.check{display:flex;gap:10px;align-items:flex-start;margin-top:8px;line-height:1.5}
 input[type=checkbox]{width:22px;height:22px;flex:none;margin-top:2px;accent-color:var(--teal)}
+
+/* Arabic words of a meaning, one small chip each */
+.wchips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:4px 0}
+.wchip{display:inline-flex;align-items:center;gap:3px;background:#e6eff0;border-radius:999px;padding:0 10px;font-size:18px;font-weight:bold;line-height:1.5}
+.wchip .wx{border:0;background:none;color:var(--bad);font-size:13px;line-height:1;padding:0 2px;margin:0;margin-inline-end:-5px;border-radius:50%}
+.wplus{border:1px dashed var(--soft);background:none;color:var(--soft);width:24px;height:24px;border-radius:50%;padding:0;font-size:16px;line-height:1}

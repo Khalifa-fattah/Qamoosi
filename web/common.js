@@ -95,15 +95,15 @@ function offlineError() {
   return new Error('تعذّر الاتصال بخدمة الترجمة. تأكد من الإنترنت وحاول مرة أخرى.');
 }
 
-async function translateLines(lines) {
-  if (!lines.length) return [];
-  try {
-    const r = await get(GT + '&q=' + encodeURIComponent(lines.join('\n')));
-    if (r.status !== 200) return [];
-    const text = JSON.parse(r.body)[0].map(x => (x && x[0]) || '').join('');
-    const out = text.trim().split('\n').map(x => x.trim());
-    return out.length === lines.length ? out : [];
-  } catch (_) { return []; }
+/* Each example is translated on its own (in parallel), so one failure never blanks the others. */
+function translateLines(lines) {
+  return Promise.all(lines.map(async line => {
+    try {
+      const r = await get(GT + '&q=' + encodeURIComponent(line));
+      if (r.status !== 200) return '';
+      return JSON.parse(r.body)[0].map(x => (x && x[0]) || '').join('').trim();
+    } catch (_) { return ''; }
+  }));
 }
 
 async function lookupFast(raw) {
@@ -264,37 +264,57 @@ function saveTranslation(result, askedFor) {
 /* ---------- shared views ---------- */
 const say = text => h('button', { type: 'button', class: 'say', 'aria-label': 'نطق', onclick: ev => { ev.stopPropagation(); Android.speak(text); } }, '🔊');
 
-/* A word card split into separate blocks so it is easy to read:
-   heading, one block per meaning (examples fold away), synonyms.
-   opts.onDelete(i) adds a "delete this meaning" button to every meaning block. */
+/* The word card: one card with the word, its meanings, examples and synonyms.
+   Every Arabic word of a meaning is its own small chip with an × to remove it, plus a ＋ to add one.
+   opts.onEdit(i, text) saves a changed meaning; opts.onDelete(i) removes a whole meaning. */
 function entryView(e, opts) {
   if (typeof opts === 'function') opts = { onSynonym: opts };
   opts = opts || {};
   const meanings = e.meanings || [];
-  const parts = [h('div', { class: 'card head' },
-    h('div', { class: 'word-head' }, h('b', {}, e.word), say(e.word)),
-    e.phonetic ? h('div', { class: 'phon en muted' }, e.phonetic) : null,
+  return h('div', { class: 'card' },
+    h('div', { class: 'word-head' }, h('b', {}, e.word), say(e.word), h('span', { class: 'muted' }, e.phonetic || '')),
     e.note ? h('div', { class: 'muted' }, e.note) : null,
-    !isReady(e) ? h('p', { class: 'muted' }, 'لم تُترجم بعد.') : null)];
-  meanings.forEach((m, i) => {
-    const canDelete = opts.onDelete && meanings.length > 1;
-    parts.push(h('div', { class: 'card sense' },
-      h('div', { class: 'sense-top' },
-        h('span', { class: 'pos' }, m.pos || 'معنى ' + (i + 1)),
-        canDelete ? h('button', { type: 'button', class: 'mini danger', onclick: () => { if (confirm('حذف هذا المعنى؟')) opts.onDelete(i); } }, 'حذف المعنى') : null),
-      h('div', { class: 'ar' }, m.ar),
-      m.definition ? h('div', { class: 'def en muted' }, m.definition) : null,
-      m.examples.length ? h('details', { class: 'ex', open: i === 0 },
-        h('summary', {}, 'أمثلة (' + m.examples.length + ')'),
-        m.examples.map(x => h('div', { class: 'example' },
-          h('div', { class: 'line' }, h('span', { class: 'en' }, x.en), say(x.en)),
-          x.ar ? h('div', { class: 'muted' }, x.ar) : null))) : null));
-  });
-  if ((e.synonyms || []).length) {
-    parts.push(h('div', { class: 'card' }, h('div', { class: 'muted' }, 'مترادفات'),
-      h('div', { class: 'chips' }, e.synonyms.map(s => button(s, () => opts.onSynonym && opts.onSynonym(s))))));
+    !isReady(e) ? h('p', { class: 'muted' }, 'لم تُترجم بعد.') : null,
+    meanings.map((m, i) => meaningBlock(m, i, meanings.length, opts)),
+    (e.synonyms || []).length ? h('div', { class: 'meaning' },
+      h('div', { class: 'muted' }, 'مترادفات'),
+      h('div', { class: 'chips' }, e.synonyms.map(s => button(s, () => opts.onSynonym && opts.onSynonym(s))))) : null);
+}
+
+const splitWords = text => String(text || '').split(/[،,؛;]/).map(x => x.trim()).filter(Boolean);
+
+function meaningBlock(m, i, total, opts) {
+  const words = splitWords(m.ar);
+  const save = list => opts.onEdit(i, list.join('، '));
+  // a × is shown unless it would leave the word with nothing at all
+  const canRemove = opts.onEdit && (words.length > 1 || (opts.onDelete && total > 1));
+  const addBox = h('div', {});
+  const chips = h('div', { class: 'wchips' }, words.map((w, k) => h('span', { class: 'wchip' }, w,
+    canRemove ? h('button', {
+      type: 'button', class: 'wx', 'aria-label': 'حذف ' + w,
+      onclick: () => { const rest = words.filter((_, j) => j !== k); if (rest.length) save(rest); else opts.onDelete(i); }
+    }, '×') : null)));
+  if (opts.onEdit) {
+    const plus = h('button', { type: 'button', class: 'wplus', 'aria-label': 'إضافة كلمة', onclick: () => {
+      const input = h('input', { dir: 'auto', placeholder: 'كلمة جديدة (أو عدة كلمات بفاصلة ،)', 'aria-label': 'كلمة جديدة' });
+      const close = () => addBox.replaceChildren();
+      const add = () => {
+        const extra = splitWords(input.value).filter(x => !words.includes(x));
+        if (extra.length) save(words.concat(extra)); else close();
+      };
+      input.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } });
+      addBox.replaceChildren(input, h('div', { class: 'row stretch' }, button('إضافة', add, 'mini primary'), button('إلغاء', close, 'mini')));
+      input.focus();
+    } }, '+');
+    chips.append(plus);
   }
-  return h('div', {}, parts);
+  return h('div', { class: 'meaning' },
+    m.pos ? h('span', { class: 'pos' }, m.pos) : null,
+    chips, addBox,
+    m.definition ? h('div', { class: 'en muted' }, m.definition) : null,
+    m.examples.map(x => h('div', { class: 'example' },
+      h('div', { class: 'line' }, h('span', { class: 'en' }, x.en), say(x.en)),
+      x.ar ? h('div', { class: 'muted' }, x.ar) : null)));
 }
 
 /* Cleans up text coming from a browser selection, share sheet or typing. */
@@ -387,7 +407,9 @@ function addFlow(root, opts) {
     const saved = db.find(term);
     if (saved && isReady(saved) && !refresh) {
       return show(h('div', { class: 'notice' }, '✓ هذه الكلمة محفوظة عندك'),
-        entryView(saved, { onSynonym: s => start(s, false), onDelete: i => { saved.meanings.splice(i, 1); db.save(saved); start(term, false); } }),
+        entryView(saved, { onSynonym: s => start(s, false),
+          onEdit: (i, text) => { saved.meanings[i].ar = text; db.save(saved); start(term, false); },
+          onDelete: i => { saved.meanings.splice(i, 1); db.save(saved); start(term, false); } }),
         button('تحديث الترجمة', () => start(term, true), 'wide'));
     }
     if (needsKey() && !Android.hasKey()) {
@@ -406,7 +428,9 @@ function addFlow(root, opts) {
           else save.disabled = false;
         }, 'primary wide');
         show(existing && isReady(existing) && !refresh ? h('div', { class: 'notice' }, 'الكلمة «' + existing.word + '» محفوظة عندك') : null,
-          entryView(result, { onSynonym: s => start(s, false), onDelete: i => { result.meanings.splice(i, 1); present(); } }), save);
+          entryView(result, { onSynonym: s => start(s, false),
+            onEdit: (i, text) => { result.meanings[i].ar = text; present(); },
+            onDelete: i => { result.meanings.splice(i, 1); present(); } }), save);
       };
       present();
     } catch (err) {

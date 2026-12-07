@@ -138,6 +138,7 @@ function wordScreen(word, from) {
   paint('تفاصيل الكلمة',
     entryView(e, {
       onSynonym: s => addScreen(s),
+      onEdit: (i, text) => { e.meanings[i].ar = text; db.save(e); wordScreen(word, from); },
       onDelete: i => { e.meanings.splice(i, 1); db.save(e); wordScreen(word, from); }
     }),
     isReady(e) ? h('p', { class: 'muted center' }, 'المستوى ' + (e.box || 0) + ' من ' + (INTERVALS.length - 1) + ' • ' +
