@@ -48,7 +48,8 @@ public class MainActivity extends WebActivity {
         if (initialClipboardChecked) return;
         initialClipboardChecked = true;
         if (wantedTab != null) return;
-        if (!prefs().getString("p_clipboardAuto", "1").equals("1")) return;
+        if (!getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getString("p_clipboardAuto", "1").equals("1")) return;
         try {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             ClipData clip = cm.getPrimaryClip();
