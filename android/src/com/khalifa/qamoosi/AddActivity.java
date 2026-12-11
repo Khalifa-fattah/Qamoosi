@@ -5,7 +5,10 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.DisplayMetrics;
+import android.widget.Toast;
 
 import org.json.JSONObject;
 
@@ -15,6 +18,8 @@ public class AddActivity extends WebActivity {
     private boolean loaded;
     private boolean delivered;
     private String text;
+    private int clipboardAttempts;
+    private final Handler handler = new Handler(Looper.getMainLooper());
 
     @Override
     protected void onCreate(Bundle state) {
@@ -47,8 +52,7 @@ public class AddActivity extends WebActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus && fromClipboard && text == null) {
-            text = cleaned(readClipboard());
-            deliver();
+            readClipboardWhenFocused();
         }
     }
 
@@ -59,14 +63,37 @@ public class AddActivity extends WebActivity {
     }
 
     private void deliver() {
-        if (loaded && !delivered) {
-            if (text == null || text.length() == 0) {
-                delivered = true;
+        if (loaded && !delivered && text != null) {
+            delivered = true;
+            js("window.setText(" + JSONObject.quote(text) + ")");
+        }
+    }
+
+    private void readClipboardWhenFocused() {
+        CharSequence value = readClipboard();
+        if (value != null) {
+            text = cleaned(value);
+            if (text.length() == 0) {
+                Toast.makeText(this, "انسخ كلمة واحدة فقط، وليس نصاً أو رابطاً", Toast.LENGTH_SHORT).show();
                 finish();
                 return;
             }
-            delivered = true;
-            js("window.setText(" + JSONObject.quote(text) + ")");
+            deliver();
+            return;
+        }
+        clipboardAttempts++;
+        if (clipboardAttempts < 5) {
+            handler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (!isFinishing() && hasWindowFocus() && fromClipboard && text == null) {
+                        readClipboardWhenFocused();
+                    }
+                }
+            }, 180);
+        } else {
+            Toast.makeText(this, "تعذرت قراءة الحافظة. انسخ الكلمة مجدداً ثم اضغط الزر.", Toast.LENGTH_LONG).show();
+            finish();
         }
     }
 
@@ -74,10 +101,10 @@ public class AddActivity extends WebActivity {
         try {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             ClipData clip = cm.getPrimaryClip();
-            if (clip == null || clip.getItemCount() == 0) return "";
-            return string(clip.getItemAt(0).coerceToText(this));
+            if (clip == null || clip.getItemCount() == 0) return null;
+            return clip.getItemAt(0).coerceToText(this);
         } catch (Exception e) {
-            return "";
+            return null;
         }
     }
 

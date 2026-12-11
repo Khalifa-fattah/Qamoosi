@@ -5,75 +5,112 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.IBinder;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.Button;
-import android.widget.Toast;
+import android.widget.TextView;
 
 public class FloatingButtonService extends Service {
     private static final String CHANNEL = "qamoosi-floating";
     private WindowManager windows;
-    private Button button;
+    private TextView button;
+    private boolean dragged;
 
     @Override
     public void onCreate() {
         super.onCreate();
         windows = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-        button = new Button(this);
+        button = new TextView(this);
         button.setText("ق");
-        button.setTextSize(18);
-        button.setAllCaps(false);
-        button.setBackgroundResource(android.R.drawable.btn_default);
+        button.setTextSize(22);
+        button.setTextColor(Color.WHITE);
+        button.setGravity(Gravity.CENTER);
+        button.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+        GradientDrawable background = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.rgb(19, 105, 121), Color.rgb(15, 76, 92)});
+        background.setShape(GradientDrawable.OVAL);
+        background.setStroke(dp(2), Color.argb(210, 255, 255, 255));
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.OVAL);
+        mask.setColor(Color.WHITE);
+        button.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(Color.argb(90, 255, 255, 255)), background, mask));
+        button.setElevation(dp(8));
+        button.setContentDescription("قاموسي العائم. اسحب لتحريكه، واضغط لفتح الكلمة المنسوخة.");
 
         int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                 : WindowManager.LayoutParams.TYPE_PHONE;
         final WindowManager.LayoutParams params = new WindowManager.LayoutParams(
-                dp(56), dp(56), type,
+                dp(58), dp(58), type,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
-        params.gravity = Gravity.TOP | Gravity.END;
+        params.gravity = Gravity.TOP | Gravity.LEFT;
         params.x = dp(12);
         params.y = dp(120);
+        params.x = getSharedPreferences("settings", MODE_PRIVATE).getInt("floatingX", params.x);
+        params.y = getSharedPreferences("settings", MODE_PRIVATE).getInt("floatingY", params.y);
+        params.x = Math.max(0, Math.min(params.x, windows.getDefaultDisplay().getWidth() - params.width));
+        params.y = Math.max(0, Math.min(params.y, windows.getDefaultDisplay().getHeight() - params.height));
 
-        button.setOnClickListener(new View.OnClickListener() {
+        button.setOnTouchListener(new View.OnTouchListener() {
+            private float downX;
+            private float downY;
+            private int startX;
+            private int startY;
+
             @Override
-            public void onClick(View view) {
-                openCopiedWord();
+            public boolean onTouch(View view, MotionEvent event) {
+                if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                    downX = event.getRawX();
+                    downY = event.getRawY();
+                    startX = params.x;
+                    startY = params.y;
+                    dragged = false;
+                    return true;
+                }
+                if (event.getAction() == MotionEvent.ACTION_MOVE) {
+                    int dx = Math.round(event.getRawX() - downX);
+                    int dy = Math.round(event.getRawY() - downY);
+                    if (Math.abs(dx) > dp(5) || Math.abs(dy) > dp(5)) dragged = true;
+                    if (dragged) {
+                        params.x = Math.max(0, Math.min(startX + dx,
+                                windows.getDefaultDisplay().getWidth() - button.getWidth()));
+                        params.y = Math.max(0, Math.min(startY + dy,
+                                windows.getDefaultDisplay().getHeight() - button.getHeight()));
+                        windows.updateViewLayout(button, params);
+                    }
+                    return true;
+                }
+                if (event.getAction() == MotionEvent.ACTION_UP) {
+                    if (dragged) {
+                        getSharedPreferences("settings", MODE_PRIVATE).edit()
+                                .putInt("floatingX", params.x).putInt("floatingY", params.y).apply();
+                    } else {
+                        openCopiedWord();
+                    }
+                    return true;
+                }
+                return true;
             }
         });
         windows.addView(button, params);
     }
 
     private void openCopiedWord() {
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm == null) return;
-        ClipData clip = cm.getPrimaryClip();
-        if (clip == null || clip.getItemCount() == 0) {
-            Toast.makeText(this, "الحافظة فارغة", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        CharSequence value = clip.getItemAt(0).coerceToText(this);
-        if (value == null) return;
-        String text = value.toString().trim();
-        if (text.length() == 0 || text.length() > 60
-                || text.split("\\s+").length > 6
-                || text.matches("(?s).*https?://.*|.*www\\..*")) {
-            Toast.makeText(this, "انسخ كلمة واحدة فقط، وليس نصاً أو رابطاً", Toast.LENGTH_SHORT).show();
-            return;
-        }
         Intent i = new Intent(this, AddActivity.class);
-        i.setAction(Intent.ACTION_SEND);
-        i.putExtra(Intent.EXTRA_TEXT, text);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivity(i);
     }
