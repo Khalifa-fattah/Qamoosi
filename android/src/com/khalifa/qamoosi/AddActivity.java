@@ -102,7 +102,8 @@ public class AddActivity extends WebActivity {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             ClipData clip = cm.getPrimaryClip();
             if (clip == null || clip.getItemCount() == 0) return null;
-            return clip.getItemAt(0).coerceToText(this);
+            CharSequence value = clip.getItemAt(0).coerceToText(this);
+            return value == null ? null : value.toString();
         } catch (Exception e) {
             return null;
         }
