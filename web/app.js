@@ -138,13 +138,6 @@ function addScreen(text) {
   if (text) flow.start(text); else flow.focus();
 }
 
-window.offerClipboard = text => {
-  if (/https?:\/\/|www\./i.test(text || '')) return;
-  const term = tidy(text);
-  if (!term || term.length > 60 || term.split(/\s+/).length > 6) return;
-  if (!hasArabic(term) && !/[A-Za-z]/.test(term)) return;
-  addScreen(term);
-};
 
 function wordScreen(word, from) {
   const e = db.find(word);
@@ -372,9 +365,6 @@ function settingsScreen() {
       Android.setPref('darkMode', ev.target.checked ? '1' : '0');
       applyAppearance();
     } }), h('span', {}, 'الوضع الداكن'));
-  const clipboard = h('label', { class: 'check' },
-    h('input', { type: 'checkbox', checked: Android.getPref('clipboardAuto') !== '0', onchange: ev => Android.setPref('clipboardAuto', ev.target.checked ? '1' : '0') }),
-    h('span', {}, 'قراءة اقتراحات الحافظة عند دخول التطبيق'));
   const size = h('input', { type: 'range', min: '14', max: '22', step: '1', value: Android.getPref('fontSize') || '16', 'aria-label': 'حجم الخط',
     oninput: ev => { Android.setPref('fontSize', ev.target.value); applyAppearance(); } });
   const test = button('اختبر الترجمة', async () => {
@@ -392,7 +382,7 @@ function settingsScreen() {
   }, 'wide');
   paint(TITLES.settings,
     h('div', { class: 'card' }, h('b', {}, 'طريقة الترجمة'), h('div', { class: 'muted' }, 'ترجمة فورية مجانية عبر الإنترنت. لا يحتاج التطبيق إلى مفتاح ذكاء اصطناعي.'), test, status),
-    h('div', { class: 'card' }, h('b', {}, 'المظهر والخصوصية'), dark, clipboard,
+    h('div', { class: 'card' }, h('b', {}, 'المظهر والخصوصية'), dark,
       h('div', { class: 'muted' }, 'حجم الخط'), size),
     h('div', { class: 'card' }, h('b', {}, 'القائمة الرئيسية'),
       h('label', { class: 'check', for: 'hide' }, h('input', { type: 'checkbox', id: 'hide', checked: hideLearned(), onchange: ev => Android.setPref('hideLearned', ev.target.checked ? '1' : '0') }),

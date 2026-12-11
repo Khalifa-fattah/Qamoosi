@@ -31,6 +31,8 @@ public class AddActivity extends WebActivity {
         } else {
             fromClipboard = true; // read later: needs window focus on Android 10+
         }
+        if (!fromClipboard) text = cleaned(text);
+        if (!fromClipboard && text.length() == 0) { finish(); return; }
         web.loadUrl("file:///android_asset/add.html");
     }
 
@@ -45,7 +47,7 @@ public class AddActivity extends WebActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus && fromClipboard && text == null) {
-            text = readClipboard();
+            text = cleaned(readClipboard());
             deliver();
         }
     }
@@ -57,7 +59,12 @@ public class AddActivity extends WebActivity {
     }
 
     private void deliver() {
-        if (loaded && !delivered && text != null) {
+        if (loaded && !delivered) {
+            if (text == null || text.length() == 0) {
+                delivered = true;
+                finish();
+                return;
+            }
             delivered = true;
             js("window.setText(" + JSONObject.quote(text) + ")");
         }
@@ -72,6 +79,15 @@ public class AddActivity extends WebActivity {
         } catch (Exception e) {
             return "";
         }
+    }
+
+    private String cleaned(CharSequence raw) {
+        if (raw == null) return "";
+        String text = raw.toString().trim();
+        if (text.length() > 60 || text.split("\\s+").length > 6
+                || text.matches("(?s).*https?://.*|.*www\\..*")
+                || !text.matches("(?s).*[\\p{L}].*")) return "";
+        return text;
     }
 
     private static String string(CharSequence s) {

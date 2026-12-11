@@ -137,6 +137,10 @@ async function lookupFast(raw) {
   if (dict.status === 200) { try { dictEntry = arr(JSON.parse(dict.body))[0] || null; } catch (_) { } }
   const dictMeanings = arr(dictEntry && dictEntry.meanings);
 
+  if (single && dict.status !== 200 && ((whole && whole.toLowerCase() === term.toLowerCase()) || spellingSuggestions(term).length)) {
+    throw new Error('لم أجد هذه الكلمة. تحقق من الإملاء.');
+  }
+
   // Arabic meanings grouped by part of speech
   const groups = arr(data[1]).map(b => ({ pos: String(b[0] || '').toLowerCase(), terms: arr(b[1]).filter(t => typeof t === 'string' && t.trim()).slice(0, 4) })).filter(b => b.terms.length).slice(0, 4);
   if (!groups.length) {
@@ -173,7 +177,10 @@ async function lookupFast(raw) {
 
 async function lookupMeanings(raw) {
   const term = /^[A-Z][a-z]+$/.test(raw) ? raw.toLowerCase() : raw;
-  const r = await get(GT + '&dt=bd&q=' + encodeURIComponent(term));
+  const [r, dict] = await Promise.all([
+    get(GT + '&dt=bd&q=' + encodeURIComponent(term)),
+    get('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(term.toLowerCase()))
+  ]);
   if (r.status === 0) throw offlineError();
   if (r.status === 429) throw new Error('الخدمة المجانية مشغولة الآن. انتظر قليلاً وأعد المحاولة.');
   if (r.status !== 200) throw new Error('خدمة الترجمة لا تستجيب (' + r.status + ').');
@@ -181,6 +188,12 @@ async function lookupMeanings(raw) {
   try { data = JSON.parse(r.body); } catch (_) { throw new Error('وصل رد غير مفهوم من خدمة الترجمة.'); }
   const arr = v => Array.isArray(v) ? v : [];
   const whole = arr(data[0]).map(x => (x && x[0]) || '').join('').trim();
+  if (dict.status !== 200) {
+    const hasSuggestions = spellingSuggestions(term).length > 0;
+    if (hasSuggestions || (whole && whole.toLowerCase() === term.toLowerCase())) {
+      throw new Error('لم أجد هذه الكلمة. تحقق من الإملاء.');
+    }
+  }
   const groups = arr(data[1]).map(b => ({
     pos: String(b[0] || '').toLowerCase(),
     ar: arr(b[1]).filter(t => typeof t === 'string' && t.trim()).slice(0, 4).join('، ')
@@ -377,7 +390,7 @@ function tidy(raw) {
 const hasArabic = s => /[؀-ۿ]/.test(s);
 const normEn = w => /^[A-Z][a-z]+$/.test(w) ? w.toLowerCase() : w;
 
-const COMMON_WORDS = 'the be to of and a in that have i it for not on with he as you do at this but his by from they we say her she or an will my one all would there their what so up out if about who get which go me when make can like time no just him know take people into year your good some could them see other than then now look only come its over think also back after use two how our work first well way even new because any these give day most us'.split(' ');
+const COMMON_WORDS = 'the be to of and a in that have i it for not on with he as you do at this but his by from they we say her she or an will my one all would there their what so up out if about who get which go me when make can like time no just him know take people into year your good some could them see other than then now look only come its over think also back after use two how our work first well way even new because any these give day most us about many should where those before want also because can cannot could did does doing enough every first give good great had has hello help high home house how know last learn leave little long look made make many mean more most much need never new next night old once open other own place play put read right said school see set should small some take tell than their them then thing think this three time try two under until use very want was way well went where which while will with work would write year book test word apple water people car house city phone computer language translation dictionary word'.split(' ');
 
 function editDistance(a, b) {
   const rows = Array(b.length + 1).fill(null).map(() => Array(a.length + 1).fill(0));
@@ -397,11 +410,31 @@ function spellingSuggestions(term) {
   if (!/^[a-z][a-z'-]*$/i.test(typed) || typed.length < 3) return [];
   const pool = [...new Set(COMMON_WORDS.concat(db.all().map(e => e.word).filter(w => /^[a-z'-]+$/i.test(w))))];
   return pool
-    .map(word => ({ word, distance: editDistance(typed, word) }))
-    .filter(x => x.word !== typed && x.distance <= (typed.length <= 5 ? 2 : 3))
+    .map(word => {
+      let distance = editDistance(typed, word);
+      if (typed.length === word.length) {
+        for (let i = 0; i < typed.length - 1; i++) {
+          if (typed[i] === word[i + 1] && typed[i + 1] === word[i]
+              && typed.slice(0, i) === word.slice(0, i)
+              && typed.slice(i + 2) === word.slice(i + 2)) {
+            distance = 1;
+            break;
+          }
+        }
+      }
+      return { word, distance };
+    })
+    .filter(x => x.word !== typed && x.distance <= (typed.length <= 8 ? 1 : 2))
     .sort((a, b) => a.distance - b.distance || a.word.localeCompare(b.word))
     .slice(0, 6)
     .map(x => x.word);
+}
+
+function isKnownLocalWord(term) {
+  const word = String(term || '').trim().toLowerCase();
+  if (!word) return false;
+  if (COMMON_WORDS.includes(word)) return true;
+  return db.all().some(e => String(e.word || '').toLowerCase() === word);
 }
 
 async function suggestEnglish(ar) {
@@ -482,6 +515,16 @@ function addFlow(root, opts) {
     liveTimer = setTimeout(async () => {
       if (mine !== liveTicket || !out.isConnected) return;
       if (!hasArabic(term) && /^[A-Za-z]+(?:['-][A-Za-z]+)*$/.test(term)) {
+        if (!isKnownLocalWord(term)) {
+          const corrections = spellingSuggestions(term);
+          if (corrections.length) {
+            show(h('div', { class: 'notice bad' }, 'ربما كتبت الكلمة بشكل غير صحيح.'));
+            suggestions.replaceChildren(...corrections.map(word =>
+              h('button', { type: 'button', class: 'suggestion en', onclick: () => start(word, false) }, word)));
+            suggestions.hidden = false;
+            return;
+          }
+        }
         start(term, false);
         return;
       }
@@ -558,6 +601,13 @@ function addFlow(root, opts) {
       const words = [...new Set(term.match(/[A-Za-z]+(?:['-][A-Za-z]+)*/g))].slice(0, 80);
       return show(h('div', { class: 'notice' }, 'النص طويل. اضغط على الكلمة التي تريدها:'),
         h('div', { class: 'chips' }, words.map(w => button(w, () => start(w, false)))));
+    }
+    if (!isKnownLocalWord(term)) {
+      const corrections = spellingSuggestions(term);
+      if (corrections.length) {
+        showSpellingSuggestions(term);
+        return;
+      }
     }
     if (opts.compact) {
       show(h('div', { class: 'spin' }), h('p', { class: 'muted center' }, 'جاري جلب المعاني...'));
