@@ -76,7 +76,18 @@ function request(path, body) {
   });
 }
 
-const needsKey = () => Android.getMode() === 'ai';
+const needsKey = () => false;
+
+const cacheKey = term => 'cache:' + String(term || '').trim().toLowerCase();
+const getCache = term => {
+  try {
+    const raw = Android.getPref(cacheKey(term));
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) { return null; }
+};
+const setCache = (term, result) => {
+  try { Android.setPref(cacheKey(term), JSON.stringify(result)); } catch (_) { }
+};
 
 function get(url) {
   return new Promise(resolve => {
@@ -160,7 +171,42 @@ async function lookupFast(raw) {
   return clean({ word, phonetic, note: '', meanings, synonyms });
 }
 
-const lookup = term => needsKey() ? lookupAI(term) : lookupFast(term);
+async function lookupMeanings(raw) {
+  const term = /^[A-Z][a-z]+$/.test(raw) ? raw.toLowerCase() : raw;
+  const r = await get(GT + '&dt=bd&q=' + encodeURIComponent(term));
+  if (r.status === 0) throw offlineError();
+  if (r.status === 429) throw new Error('الخدمة المجانية مشغولة الآن. انتظر قليلاً وأعد المحاولة.');
+  if (r.status !== 200) throw new Error('خدمة الترجمة لا تستجيب (' + r.status + ').');
+  let data;
+  try { data = JSON.parse(r.body); } catch (_) { throw new Error('وصل رد غير مفهوم من خدمة الترجمة.'); }
+  const arr = v => Array.isArray(v) ? v : [];
+  const whole = arr(data[0]).map(x => (x && x[0]) || '').join('').trim();
+  const groups = arr(data[1]).map(b => ({
+    pos: String(b[0] || '').toLowerCase(),
+    ar: arr(b[1]).filter(t => typeof t === 'string' && t.trim()).slice(0, 4).join('، ')
+  })).filter(b => b.ar).slice(0, 4);
+  if (!groups.length && whole) groups.push({ pos: '', ar: whole });
+  if (!groups.length) throw new Error('لم أجد معنى لهذه الكلمة.');
+  return clean({
+    word: term,
+    phonetic: '',
+    note: '',
+    meanings: groups.map(g => ({ pos: POS_AR[g.pos] || g.pos, ar: g.ar, definition: '', examples: [] })),
+    synonyms: []
+  });
+}
+
+const lookup = async term => {
+  const cached = getCache(term);
+  try {
+    const result = await lookupFast(term);
+    setCache(term, result);
+    return result;
+  } catch (err) {
+    if (cached && isReady(cached)) return cached;
+    throw err;
+  }
+};
 
 function apiError(r) {
   let detail = '';
@@ -331,6 +377,33 @@ function tidy(raw) {
 const hasArabic = s => /[؀-ۿ]/.test(s);
 const normEn = w => /^[A-Z][a-z]+$/.test(w) ? w.toLowerCase() : w;
 
+const COMMON_WORDS = 'the be to of and a in that have i it for not on with he as you do at this but his by from they we say her she or an will my one all would there their what so up out if about who get which go me when make can like time no just him know take people into year your good some could them see other than then now look only come its over think also back after use two how our work first well way even new because any these give day most us'.split(' ');
+
+function editDistance(a, b) {
+  const rows = Array(b.length + 1).fill(null).map(() => Array(a.length + 1).fill(0));
+  for (let i = 0; i <= a.length; i++) rows[0][i] = i;
+  for (let j = 0; j <= b.length; j++) rows[j][0] = j;
+  for (let j = 1; j <= b.length; j++) {
+    for (let i = 1; i <= a.length; i++) {
+      const cost = a[i - 1].toLowerCase() === b[j - 1].toLowerCase() ? 0 : 1;
+      rows[j][i] = Math.min(rows[j - 1][i] + 1, rows[j][i - 1] + 1, rows[j - 1][i - 1] + cost);
+    }
+  }
+  return rows[b.length][a.length];
+}
+
+function spellingSuggestions(term) {
+  const typed = term.toLowerCase();
+  if (!/^[a-z][a-z'-]*$/i.test(typed) || typed.length < 3) return [];
+  const pool = [...new Set(COMMON_WORDS.concat(db.all().map(e => e.word).filter(w => /^[a-z'-]+$/i.test(w))))];
+  return pool
+    .map(word => ({ word, distance: editDistance(typed, word) }))
+    .filter(x => x.word !== typed && x.distance <= (typed.length <= 5 ? 2 : 3))
+    .sort((a, b) => a.distance - b.distance || a.word.localeCompare(b.word))
+    .slice(0, 6)
+    .map(x => x.word);
+}
+
 async function suggestEnglish(ar) {
   const r = await get('https://translate.googleapis.com/translate_a/single?client=gtx&sl=ar&tl=en&dt=t&dt=bd&q=' + encodeURIComponent(ar));
   if (r.status === 0) throw offlineError();
@@ -359,21 +432,98 @@ async function suggestEnglish(ar) {
 /* ---------- add flow ---------- */
 function addFlow(root, opts) {
   let ticket = 0;
+  let liveTicket = 0;
+  let liveTimer = 0;
+  const liveCache = new Map();
   const input = h('input', { dir: 'auto', placeholder: 'كلمة بالإنجليزي أو بالعربي', autocapitalize: 'none', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search', 'aria-label': 'الكلمة' });
+  const suggestions = h('div', { class: 'suggestions', hidden: true, dir: 'ltr', 'aria-label': 'اقتراحات إنجليزية' });
   const out = h('div', {});
-  const form = h('form', { class: 'row', onsubmit: ev => { ev.preventDefault(); input.blur(); start(input.value, false); } },
-    input, h('button', { type: 'submit', class: 'primary' }, 'ترجم'));
-  root.replaceChildren(form, out);
+  const form = h('form', { class: 'row', onsubmit: ev => ev.preventDefault() }, input);
+  const save = button('حفظ الكلمة', () => {
+    const term = tidy(input.value);
+    if (!term) { Android.toast('اكتب كلمة أو انسخ كلمة أولاً'); return; }
+    const existing = db.find(term);
+    if (existing && isReady(existing)) {
+      Android.toast('الكلمة محفوظة بالفعل');
+      return;
+    }
+    save.disabled = true;
+    save.textContent = 'جاري جلب الأمثلة...';
+    lookup(term).then(result => {
+      if (saveTranslation(result, term)) done('تم الحفظ بكامل المعاني والأمثلة ✓');
+      else {
+        save.disabled = false;
+        save.textContent = 'حفظ الكلمة';
+      }
+    }).catch(err => {
+      save.disabled = false;
+      save.textContent = 'حفظ الكلمة';
+      showSpellingSuggestions(term);
+      if (!spellingSuggestions(term).length) {
+        show(h('div', { class: 'notice bad' }, err.message), laterButton(term));
+      }
+    });
+  }, 'wide primary');
+  root.replaceChildren(form, save, suggestions, out);
+
+  const hideSuggestions = () => {
+    suggestions.hidden = true;
+    suggestions.replaceChildren();
+  };
+
+  input.addEventListener('input', () => {
+    clearTimeout(liveTimer);
+    const term = tidy(input.value);
+    const mine = ++liveTicket;
+    if (!term || term.length > 60 || term.split(' ').length > 6) {
+      hideSuggestions();
+      return;
+    }
+    liveTimer = setTimeout(async () => {
+      if (mine !== liveTicket || !out.isConnected) return;
+      if (!hasArabic(term) && /^[A-Za-z]+(?:['-][A-Za-z]+)*$/.test(term)) {
+        start(term, false);
+        return;
+      }
+      if (!hasArabic(term)) {
+        hideSuggestions();
+        return;
+      }
+      const key = term.toLocaleLowerCase('ar');
+      try {
+        const list = liveCache.has(key) ? liveCache.get(key) : await suggestEnglish(term);
+        if (mine !== liveTicket || !out.isConnected) return;
+        liveCache.set(key, list);
+        if (!list.length) return hideSuggestions();
+        suggestions.replaceChildren(...list.map(x =>
+          h('button', { type: 'button', class: 'suggestion en', onclick: () => start(x.word, false) },
+            x.word, x.pos ? h('span', { class: 'badge' }, x.pos) : null)));
+        suggestions.hidden = false;
+      } catch (_) {
+        if (mine === liveTicket) hideSuggestions();
+      }
+    }, 1000);
+  });
 
   const show = (...nodes) => out.replaceChildren(...nodes.flat().filter(Boolean));
   const done = msg => { Android.toast(msg); opts.onSaved(); };
-  const hint = () => h('p', { class: 'muted center' }, 'اكتب كلمة بالإنجليزي أو بالعربي ثم اضغط «ترجم».');
+  const hint = () => h('p', { class: 'muted center' }, 'اكتب كلمة بالإنجليزي أو بالعربي. ستظهر الترجمة أو الاقتراحات بعد ثانية من التوقف.');
 
   const laterButton = term => button('احفظ الكلمة وترجمها لاحقاً', () => {
     ticket++;
     if (!db.find(term) && !db.save(newEntry(term))) return;
     done('حُفظت بدون ترجمة');
   }, 'wide');
+
+  const showSpellingSuggestions = term => {
+    const suggestions = spellingSuggestions(term);
+    show(h('div', { class: 'notice bad' }, 'ربما كتبت الكلمة بشكل غير صحيح.'),
+      suggestions.length ? h('div', {},
+        h('p', { class: 'muted' }, 'هل تقصد:'),
+        h('div', { class: 'suggestions', dir: 'ltr' }, suggestions.map(word =>
+          h('button', { type: 'button', class: 'suggestion en', onclick: () => start(word, false) }, word)))) :
+        h('p', { class: 'muted' }, 'جرّب كتابة الكلمة بصورة أخرى.'));
+  };
 
   async function suggest(term, mine) {
     if (term.split(' ').length > 6) return show(h('div', { class: 'notice' }, 'اكتب كلمة أو عبارة قصيرة.'));
@@ -382,9 +532,11 @@ function addFlow(root, opts) {
       const list = await suggestEnglish(term);
       if (mine !== ticket || !out.isConnected) return;
       if (!list.length) return show(h('div', { class: 'notice' }, 'لم أجد كلمات إنجليزية مقابلة. جرّب كلمة أخرى.'));
-      show(h('p', { class: 'muted' }, 'اختر الكلمة الإنجليزية المناسبة:'),
-        list.map(x => h('button', { type: 'button', class: 'item', onclick: () => start(x.word, false) },
-          h('span', { class: 'w en' }, x.word), x.pos ? h('span', { class: 'badge' }, x.pos) : null)));
+      show(h('p', { class: 'muted' }, 'اختر الكلمة الإنجليزية المناسبة:'));
+      suggestions.replaceChildren(...list.map(x =>
+        h('button', { type: 'button', class: 'suggestion en', onclick: () => start(x.word, false) },
+          x.word, x.pos ? h('span', { class: 'badge' }, x.pos) : null)));
+      suggestions.hidden = false;
     } catch (err) {
       if (mine !== ticket || !out.isConnected) return;
       show(h('div', { class: 'notice bad' }, err.message), button('حاول مرة أخرى', () => start(term, false), 'primary wide'));
@@ -394,6 +546,9 @@ function addFlow(root, opts) {
   async function start(raw, refresh) {
     const term = tidy(raw);
     const mine = ++ticket;
+    clearTimeout(liveTimer);
+    liveTicket++;
+    hideSuggestions();
     input.value = term;
     if (!term) return show(hint());
     if (hasArabic(term)) return suggest(term, mine);
@@ -404,6 +559,28 @@ function addFlow(root, opts) {
       return show(h('div', { class: 'notice' }, 'النص طويل. اضغط على الكلمة التي تريدها:'),
         h('div', { class: 'chips' }, words.map(w => button(w, () => start(w, false)))));
     }
+    if (opts.compact) {
+      show(h('div', { class: 'spin' }), h('p', { class: 'muted center' }, 'جاري جلب المعاني...'));
+      try {
+        const quick = await lookupMeanings(term);
+        if (mine !== ticket || !out.isConnected) return;
+        const meanings = quick.meanings.map(m =>
+          h('div', { class: 'meaning' },
+            m.pos ? h('span', { class: 'pos' }, m.pos) : null,
+            h('div', { class: 'ar-big' }, m.ar)));
+        show(h('div', { class: 'word-head' }, h('b', {}, quick.word), h('span', { class: 'muted' }, 'معاني دون أمثلة')),
+          h('div', { class: 'card' }, meanings));
+        return;
+      } catch (err) {
+        if (mine !== ticket || !out.isConnected) return;
+        showSpellingSuggestions(term);
+        if (!spellingSuggestions(term).length) {
+          show(h('div', { class: 'notice bad' }, err.message),
+            button('حاول مرة أخرى', () => start(term, refresh), 'primary wide'));
+        }
+        return;
+      }
+    }
     const saved = db.find(term);
     if (saved && isReady(saved) && !refresh) {
       return show(h('div', { class: 'notice' }, '✓ هذه الكلمة محفوظة عندك'),
@@ -411,10 +588,6 @@ function addFlow(root, opts) {
           onEdit: (i, text) => { saved.meanings[i].ar = text; db.save(saved); start(term, false); },
           onDelete: i => { saved.meanings.splice(i, 1); db.save(saved); start(term, false); } }),
         button('تحديث الترجمة', () => start(term, true), 'wide'));
-    }
-    if (needsKey() && !Android.hasKey()) {
-      return show(h('div', { class: 'notice' }, 'أضف Gemini API key في الإعدادات، أو اختر الترجمة الفورية.'),
-        button('فتح الإعدادات', opts.openSettings, 'primary wide'), laterButton(term));
     }
     show(h('div', { class: 'spin' }), h('p', { class: 'muted center' }, 'جاري الترجمة...'), laterButton(term));
     try {
@@ -435,8 +608,7 @@ function addFlow(root, opts) {
       present();
     } catch (err) {
       if (mine !== ticket || !out.isConnected) return;
-      show(h('div', { class: 'notice bad' }, err.message, err.detail ? h('div', { class: 'en muted' }, err.detail) : null),
-        button('حاول مرة أخرى', () => start(term, refresh), 'primary wide'), laterButton(term));
+      showSpellingSuggestions(term);
     }
   }
   show(hint());

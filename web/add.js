@@ -1,5 +1,6 @@
 'use strict';
 const flow = addFlow(document.getElementById('root'), {
+  compact: true,
   onSaved: () => Android.closeScreen(),
   openSettings: () => Android.openApp('settings')
 });

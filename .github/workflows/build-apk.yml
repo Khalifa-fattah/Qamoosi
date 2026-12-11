@@ -1,15 +1,17 @@
 name: Build APK
 
 on:
+  workflow_dispatch: # manual: Actions tab -> Build APK -> Run workflow
   push:
     branches: [main, master]
-  workflow_dispatch: # also lets you run it by hand from the Actions tab
 
 permissions:
   contents: write # needed to publish the APK in Releases
 
 jobs:
   build:
+    # A push builds only if the commit message contains [build]; the manual button always builds.
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]')
     runs-on: ubuntu-24.04 # pinned: the Android build tools come from this Ubuntu release
     steps:
       - uses: actions/checkout@v5

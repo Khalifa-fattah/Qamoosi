@@ -1,5 +1,8 @@
 package com.khalifa.qamoosi;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -17,6 +20,7 @@ public class MainActivity extends WebActivity {
     private static final int EXPORT = 1;
     private static final int IMPORT = 2;
     private boolean loaded;
+    private boolean initialClipboardChecked;
     private String wantedTab;
 
     @Override
@@ -37,6 +41,25 @@ public class MainActivity extends WebActivity {
     void pageReady() {
         loaded = true;
         openWantedTab();
+        offerInitialClipboard();
+    }
+
+    private void offerInitialClipboard() {
+        if (initialClipboardChecked) return;
+        initialClipboardChecked = true;
+        if (wantedTab != null) return;
+        if (!prefs().getString("p_clipboardAuto", "1").equals("1")) return;
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData clip = cm.getPrimaryClip();
+            if (clip != null && clip.getItemCount() > 0) {
+                CharSequence value = clip.getItemAt(0).coerceToText(this);
+                if (value != null) {
+                    js("window.offerClipboard(" + JSONObject.quote(value.toString()) + ")");
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void openWantedTab() {
