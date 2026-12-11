@@ -13,6 +13,7 @@ import android.graphics.PixelFormat;
 import android.os.Build;
 import android.os.IBinder;
 import android.view.Gravity;
+import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.Toast;
@@ -44,7 +45,12 @@ public class FloatingButtonService extends Service {
         params.x = dp(12);
         params.y = dp(120);
 
-        button.setOnClickListener(v -> openCopiedWord());
+        button.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                openCopiedWord();
+            }
+        });
         windows.addView(button, params);
     }
 
