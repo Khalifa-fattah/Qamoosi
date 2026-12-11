@@ -619,15 +619,17 @@ function addFlow(root, opts) {
             m.pos ? h('span', { class: 'pos' }, m.pos) : null,
             h('div', { class: 'ar-big' }, m.ar)));
         show(h('div', { class: 'word-head' }, h('b', {}, quick.word), h('span', { class: 'muted' }, 'معاني دون أمثلة')),
-          h('div', { class: 'card' }, meanings));
+          h('div', { class: 'card' }, meanings),
+          button('حفظ المعنى', () => {
+            if (saveTranslation(quick, term)) done('تم حفظ الكلمة مع المعنى');
+          }, 'primary wide'),
+          laterButton(term));
         return;
       } catch (err) {
         if (mine !== ticket || !out.isConnected) return;
-        showSpellingSuggestions(term);
-        if (!spellingSuggestions(term).length) {
-          show(h('div', { class: 'notice bad' }, err.message),
-            button('حاول مرة أخرى', () => start(term, refresh), 'primary wide'));
-        }
+        show(h('div', { class: 'notice bad' }, err.message),
+          button('حاول مرة أخرى', () => start(term, refresh), 'primary wide'),
+          laterButton(term));
         return;
       }
     }
