@@ -51,7 +51,14 @@ jobs:
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
           echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/build-tools/35.0.0" >> "$GITHUB_PATH"
+          set +e
           yes | "$SDKMANAGER" --licenses >/dev/null
+          sdkmanager_status=${PIPESTATUS[1]}
+          set -e
+          if (( sdkmanager_status != 0 )); then
+            echo "sdkmanager --licenses failed with exit code $sdkmanager_status" >&2
+            exit "$sdkmanager_status"
+          fi
           "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0"
 
       # The existing build.sh expects the legacy dalvik-exchange command.
