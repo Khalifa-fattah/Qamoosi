@@ -177,10 +177,9 @@ async function lookupFast(raw) {
 
 async function lookupMeanings(raw) {
   const term = /^[A-Z][a-z]+$/.test(raw) ? raw.toLowerCase() : raw;
-  const [r, dict] = await Promise.all([
-    get(GT + '&dt=bd&q=' + encodeURIComponent(term)),
-    get('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(term.toLowerCase()))
-  ]);
+  const translation = get(GT + '&dt=bd&q=' + encodeURIComponent(term));
+  const dictionary = get('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(term.toLowerCase()));
+  const r = await translation;
   if (r.status === 0) throw offlineError();
   if (r.status === 429) throw new Error('الخدمة المجانية مشغولة الآن. انتظر قليلاً وأعد المحاولة.');
   if (r.status !== 200) throw new Error('خدمة الترجمة لا تستجيب (' + r.status + ').');
@@ -188,9 +187,10 @@ async function lookupMeanings(raw) {
   try { data = JSON.parse(r.body); } catch (_) { throw new Error('وصل رد غير مفهوم من خدمة الترجمة.'); }
   const arr = v => Array.isArray(v) ? v : [];
   const whole = arr(data[0]).map(x => (x && x[0]) || '').join('').trim();
-  if (dict.status !== 200) {
-    const hasSuggestions = spellingSuggestions(term).length > 0;
-    if (hasSuggestions || (whole && whole.toLowerCase() === term.toLowerCase())) {
+  const untranslated = whole && whole.toLowerCase() === term.toLowerCase();
+  if (untranslated) {
+    const dict = await dictionary;
+    if (dict.status !== 200) {
       throw new Error('لم أجد هذه الكلمة. تحقق من الإملاء.');
     }
   }
@@ -610,7 +610,7 @@ function addFlow(root, opts) {
       }
     }
     if (opts.compact) {
-      show(h('div', { class: 'spin' }), h('p', { class: 'muted center' }, 'جاري جلب المعاني...'));
+      show(h('div', { class: 'spin' }), h('p', { class: 'muted center' }, 'جاري جلب المعاني...'), laterButton(term));
       try {
         const quick = await lookupMeanings(term);
         if (mine !== ticket || !out.isConnected) return;

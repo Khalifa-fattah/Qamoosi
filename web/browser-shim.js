@@ -25,6 +25,12 @@
     setMode: m => store.set('mode', m),
     getPref: k => store.get('p_' + k) || '',
     setPref: (k, v) => store.set('p_' + k, v),
+    isFloatingButtonEnabled: () => store.get('floatingButton') === '1',
+    toggleFloatingButton: () => {
+      const enabled = store.get('floatingButton') !== '1';
+      store.set('floatingButton', enabled ? '1' : '0');
+      if (window.onFloatingButtonChanged) window.onFloatingButtonChanged();
+    },
     request: (id, path, body) => call(id, 'https://generativelanguage.googleapis.com/v1beta/' + path, body
       ? { method: 'POST', headers: { 'x-goog-api-key': store.get('key') || '', 'Content-Type': 'application/json' }, body }
       : { headers: { 'x-goog-api-key': store.get('key') || '' } }),

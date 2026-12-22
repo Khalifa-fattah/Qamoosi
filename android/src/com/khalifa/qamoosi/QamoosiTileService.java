@@ -26,10 +26,7 @@ public class QamoosiTileService extends TileService {
             @Override
             public void run() {
                 boolean active = prefs().getBoolean("floatingButton", false);
-                if (active) {
-                    prefs().edit().putBoolean("floatingButton", false).apply();
-                    stopService(new Intent(QamoosiTileService.this, FloatingButtonService.class));
-                } else {
+                if (!active) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
                             && !Settings.canDrawOverlays(QamoosiTileService.this)) {
                         Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
@@ -38,9 +35,8 @@ public class QamoosiTileService extends TileService {
                         startActivityAndCollapse(i);
                         return;
                     }
-                    prefs().edit().putBoolean("floatingButton", true).apply();
-                    startService(new Intent(QamoosiTileService.this, FloatingButtonService.class));
                 }
+                FloatingButtonService.setEnabled(QamoosiTileService.this, !active);
                 onStartListening();
             }
         });

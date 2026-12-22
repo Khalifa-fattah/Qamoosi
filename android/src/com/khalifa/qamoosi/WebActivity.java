@@ -4,7 +4,10 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
@@ -161,6 +164,34 @@ public abstract class WebActivity extends Activity {
         @JavascriptInterface
         public void setPref(String key, String value) {
             prefs().edit().putString("p_" + key, value).apply();
+        }
+
+        @JavascriptInterface
+        public boolean isFloatingButtonEnabled() {
+            return prefs().getBoolean("floatingButton", false);
+        }
+
+        @JavascriptInterface
+        public void toggleFloatingButton() {
+            final boolean enabled = !prefs().getBoolean("floatingButton", false);
+            if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                    && !Settings.canDrawOverlays(WebActivity.this)) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
+                        i.setData(Uri.parse("package:" + getPackageName()));
+                        startActivity(i);
+                        Toast.makeText(WebActivity.this,
+                                "امنح إذن الظهور فوق التطبيقات ثم عُد واضغط تشغيل الزر العائم",
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+                return;
+            }
+            FloatingButtonService.setEnabled(WebActivity.this, enabled);
+            js("if(window.onFloatingButtonChanged)window.onFloatingButtonChanged("
+                    + enabled + ")");
         }
 
         @JavascriptInterface

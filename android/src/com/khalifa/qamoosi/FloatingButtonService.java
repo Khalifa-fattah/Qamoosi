@@ -24,7 +24,22 @@ public class FloatingButtonService extends Service {
     private static final String CHANNEL = "qamoosi-floating";
     private WindowManager windows;
     private TextView button;
+    private TextView closeTarget;
+    private WindowManager.LayoutParams closeTargetParams;
     private boolean dragged;
+    private boolean overCloseTarget;
+
+    static void setEnabled(Context context, boolean enabled) {
+        context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
+                .putBoolean("floatingButton", enabled).apply();
+        Intent service = new Intent(context, FloatingButtonService.class);
+        if (enabled) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(service);
+            else context.startService(service);
+        } else {
+            context.stopService(service);
+        }
+    }
 
     @Override
     public void onCreate() {
@@ -47,13 +62,10 @@ public class FloatingButtonService extends Service {
         button.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(Color.argb(90, 255, 255, 255)), background, mask));
         button.setElevation(dp(8));
-        button.setContentDescription("قاموسي العائم. اسحب لتحريكه، واضغط لفتح الكلمة المنسوخة.");
+        button.setContentDescription("قاموسي العائم. اضغط لفتح الكلمة المنسوخة، اسحب لتحريكه أو إلى علامة × لإيقافه.");
 
-        int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                : WindowManager.LayoutParams.TYPE_PHONE;
         final WindowManager.LayoutParams params = new WindowManager.LayoutParams(
-                dp(58), dp(58), type,
+                dp(58), dp(58), overlayType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
@@ -84,29 +96,116 @@ public class FloatingButtonService extends Service {
                 if (event.getAction() == MotionEvent.ACTION_MOVE) {
                     int dx = Math.round(event.getRawX() - downX);
                     int dy = Math.round(event.getRawY() - downY);
-                    if (Math.abs(dx) > dp(5) || Math.abs(dy) > dp(5)) dragged = true;
+                    if (Math.abs(dx) > dp(5) || Math.abs(dy) > dp(5)) {
+                        dragged = true;
+                        showCloseTarget();
+                    }
                     if (dragged) {
                         params.x = Math.max(0, Math.min(startX + dx,
                                 windows.getDefaultDisplay().getWidth() - button.getWidth()));
                         params.y = Math.max(0, Math.min(startY + dy,
                                 windows.getDefaultDisplay().getHeight() - button.getHeight()));
                         windows.updateViewLayout(button, params);
+                        setCloseTargetHovered(isOverCloseTarget(event.getRawX(), event.getRawY()));
                     }
                     return true;
                 }
                 if (event.getAction() == MotionEvent.ACTION_UP) {
                     if (dragged) {
-                        getSharedPreferences("settings", MODE_PRIVATE).edit()
-                                .putInt("floatingX", params.x).putInt("floatingY", params.y).apply();
+                        boolean close = isOverCloseTarget(event.getRawX(), event.getRawY());
+                        hideCloseTarget();
+                        if (close) {
+                            getSharedPreferences("settings", MODE_PRIVATE).edit()
+                                    .putBoolean("floatingButton", false).apply();
+                            stopSelf();
+                        } else {
+                            savePosition(params);
+                        }
                     } else {
                         openCopiedWord();
                     }
+                    dragged = false;
+                    return true;
+                }
+                if (event.getAction() == MotionEvent.ACTION_CANCEL) {
+                    hideCloseTarget();
+                    if (dragged) savePosition(params);
+                    dragged = false;
                     return true;
                 }
                 return true;
             }
         });
         windows.addView(button, params);
+    }
+
+    private int overlayType() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+    }
+
+    private void showCloseTarget() {
+        if (closeTarget != null) return;
+        closeTarget = new TextView(this);
+        closeTarget.setText("×");
+        closeTarget.setTextSize(40);
+        closeTarget.setTextColor(Color.WHITE);
+        closeTarget.setGravity(Gravity.CENTER);
+        closeTarget.setContentDescription("أفلت هنا لإغلاق الزر العائم");
+        closeTarget.setBackground(circle(Color.rgb(184, 58, 58)));
+        closeTarget.setElevation(dp(8));
+
+        int size = dp(72);
+        closeTargetParams = new WindowManager.LayoutParams(
+                size, size, overlayType(),
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        closeTargetParams.gravity = Gravity.TOP | Gravity.LEFT;
+        closeTargetParams.x = Math.max(0,
+                (windows.getDefaultDisplay().getWidth() - size) / 2);
+        closeTargetParams.y = Math.max(0,
+                windows.getDefaultDisplay().getHeight() - size - dp(36));
+        windows.addView(closeTarget, closeTargetParams);
+    }
+
+    private boolean isOverCloseTarget(float x, float y) {
+        return closeTargetParams != null
+                && x >= closeTargetParams.x && x <= closeTargetParams.x + closeTargetParams.width
+                && y >= closeTargetParams.y && y <= closeTargetParams.y + closeTargetParams.height;
+    }
+
+    private void setCloseTargetHovered(boolean hovered) {
+        if (closeTarget == null || overCloseTarget == hovered) return;
+        overCloseTarget = hovered;
+        closeTarget.setBackground(circle(hovered
+                ? Color.rgb(139, 34, 34) : Color.rgb(184, 58, 58)));
+        closeTarget.setScaleX(hovered ? 1.12f : 1f);
+        closeTarget.setScaleY(hovered ? 1.12f : 1f);
+    }
+
+    private void hideCloseTarget() {
+        if (closeTarget != null) {
+            windows.removeView(closeTarget);
+            closeTarget = null;
+            closeTargetParams = null;
+            overCloseTarget = false;
+        }
+    }
+
+    private GradientDrawable circle(int color) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setShape(GradientDrawable.OVAL);
+        shape.setColor(color);
+        shape.setStroke(dp(2), Color.argb(210, 255, 255, 255));
+        return shape;
+    }
+
+    private void savePosition(WindowManager.LayoutParams params) {
+        getSharedPreferences("settings", MODE_PRIVATE).edit()
+                .putInt("floatingX", params.x).putInt("floatingY", params.y).apply();
     }
 
     private void openCopiedWord() {
@@ -150,6 +249,7 @@ public class FloatingButtonService extends Service {
 
     @Override
     public void onDestroy() {
+        if (windows != null && closeTarget != null) windows.removeView(closeTarget);
         if (windows != null && button != null) windows.removeView(button);
         super.onDestroy();
     }

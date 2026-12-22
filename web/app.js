@@ -41,7 +41,10 @@ window.goBack = () => {
   return false;
 };
 /* Refresh lists only; never interrupt a test or half-typed settings. */
-window.onAppResume = () => { if (!sub && (tab === 'words' || tab === 'review')) openTab(tab); };
+window.onAppResume = () => {
+  if (!sub && (tab === 'words' || tab === 'review')) openTab(tab);
+  else if (!sub && tab === 'settings' && window.onFloatingButtonChanged) window.onFloatingButtonChanged();
+};
 document.getElementById('back').addEventListener('click', () => window.goBack());
 for (const b of document.querySelectorAll('#nav button')) b.addEventListener('click', () => openTab(b.dataset.tab));
 
@@ -359,6 +362,17 @@ function matching() {
 /* ---------- settings & backup ---------- */
 function settingsScreen() {
   const status = h('div', { class: 'muted', role: 'status' });
+  const floatingStatus = h('div', { class: 'muted', role: 'status' });
+  const floatingToggle = button('', () => Android.toggleFloatingButton(), 'wide primary');
+  const refreshFloatingButton = () => {
+    const enabled = Android.isFloatingButtonEnabled();
+    floatingToggle.textContent = enabled ? 'إيقاف الزر العائم' : 'تشغيل الزر العائم';
+    floatingStatus.textContent = enabled
+      ? 'الزر العائم مفعل. اسحبه إلى علامة × لإيقافه.'
+      : 'شغّله من هنا أو من زر قاموسي في مركز التحكم.';
+  };
+  window.onFloatingButtonChanged = refreshFloatingButton;
+  refreshFloatingButton();
   const backupPassword = h('input', { type: 'password', placeholder: 'كلمة مرور النسخة المشفرة', autocomplete: 'new-password', 'aria-label': 'كلمة مرور النسخة المشفرة' });
   const dark = h('label', { class: 'check' },
     h('input', { type: 'checkbox', checked: Android.getPref('darkMode') === '1', onchange: ev => {
@@ -382,6 +396,7 @@ function settingsScreen() {
   }, 'wide');
   paint(TITLES.settings,
     h('div', { class: 'card' }, h('b', {}, 'طريقة الترجمة'), h('div', { class: 'muted' }, 'ترجمة فورية مجانية عبر الإنترنت. لا يحتاج التطبيق إلى مفتاح ذكاء اصطناعي.'), test, status),
+    h('div', { class: 'card' }, h('b', {}, 'الزر العائم'), floatingToggle, floatingStatus),
     h('div', { class: 'card' }, h('b', {}, 'المظهر والخصوصية'), dark,
       h('div', { class: 'muted' }, 'حجم الخط'), size),
     h('div', { class: 'card' }, h('b', {}, 'القائمة الرئيسية'),
@@ -419,7 +434,7 @@ function settingsScreen() {
       h('p', {}, '١. ظلّل الكلمة ← «أضف للقاموس» (قد تجدها تحت ⋮).'),
       h('p', {}, '٢. ظلّل الكلمة ← «مشاركة» ← «أضف للقاموس».'),
       h('p', {}, '٣. اكتب كلمة عربية في خيار «إضافة كلمة» فتظهر لك اقتراحات إنجليزية.'),
-      h('p', {}, '٤. افتح مركز التحكم، عدّل الأزرار، وأضف زر «قاموسي». عند النسخ، انقر الزر لمشاهدة الكلمة والحفظ مباشرة.')));
+      h('p', {}, '٤. شغّل الزر العائم من الإعدادات أو أضف زر «قاموسي» إلى مركز التحكم. عند النسخ، اضغط الزر لفتح الكلمة؛ اسحبه إلى علامة × لإيقافه.')));
 }
 
 /* Merges a backup: new words are added, newer copies replace older ones. */
